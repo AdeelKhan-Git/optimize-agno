@@ -1,0 +1,14 @@
+.env
+ssh
+ssh.pub
+Bike.bacpac
+BikeStores.bak
+BikeStores.db
+BikeStores2.db
+__pycache__/
+*.py[cod]
+*$py.class
+convert.py
+testing-agent.py
+agno_agent-optimize.zip
+optimize/
