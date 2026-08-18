@@ -39,7 +39,7 @@ echo "Ollama is ready."
 ############################################################
 
 MODEL="${OLLAMA_MODEL:-granite4.1:30b}"
-SELECTOR_MODEL="${OLLAMA_SELECTOR_MODEL:-granite4.1:8b}"
+SELECTOR_MODEL="${OLLAMA_SELECTOR_MODEL:-granite4.1:3b}"
 
 for m in "$MODEL" "$SELECTOR_MODEL"; do
     if ! ollama list | awk '{print $1}' | grep -Fxq "$m"; then
