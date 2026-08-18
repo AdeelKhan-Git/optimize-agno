@@ -24,8 +24,8 @@ class TableSelection(BaseModel):
  
 def build_selector_agent():
     return Agent(
-        # model=Ollama(id="granite4.1:8b", options={"temperature": 0.1,"num_ctx": 16384}),
-        model=Gemini(id="gemini-3.5-flash-lite", api_key=GEMINI_API_KEY),
+        model=Ollama(id="granite4.1:3b", options={"temperature": 0.1,"num_ctx": 16384}),
+        # model=Gemini(id="gemini-3.5-flash-lite", api_key=GEMINI_API_KEY),
         # model=OpenAIChat(id="gpt-4o", api_key=OPENAI_API_KEY),
         output_schema=TableSelection,
         use_json_mode=True,
