@@ -38,7 +38,7 @@ COPY entrypoint.sh .
 RUN chmod +x entrypoint.sh
 
 ENV OLLAMA_MODEL=granite4.1:30b
-ENV OLLAMA_SELECTOR_MODEL=granite4.1:8b
+ENV OLLAMA_SELECTOR_MODEL=granite4.1:3b
 ENV OLLAMA_MODELS=/root/.ollama/models
 
 
