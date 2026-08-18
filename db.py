@@ -14,7 +14,6 @@ GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
 OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY")
 ENGINE = create_engine(DB_URL)
 logger.info("engine created")
-# ENGINE = create_engine("sqlite:///BikeStores2.db")
  
 READ_ONLY_PREFIXES = ("select", "with")
 
