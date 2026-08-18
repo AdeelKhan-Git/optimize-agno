@@ -94,9 +94,9 @@ class QueryPlan(BaseModel):
 def build_agent(schema_text: str):
 
     return Agent(
-        # model=Ollama(id="granite4.1:30b", options={"temperature": 0.1,"num_ctx": 16384}),
+        model=Ollama(id="granite4.1:30b", options={"temperature": 0.1,"num_ctx": 16384}),
         # model=OpenAIChat(id="gpt-4o", api_key=OPENAI_API_KEY),
-        model=Gemini(id="gemini-3.5-flash-lite",api_key=GEMINI_API_KEY),
+        # model=Gemini(id="gemini-3.5-flash-lite",api_key=GEMINI_API_KEY),
         tools=[
             SQLTools(
                 db_engine=ENGINE,
@@ -104,8 +104,7 @@ def build_agent(schema_text: str):
                 enable_describe_table=False,
                 enable_run_sql_query=True,
                 ),
-            GlossaryTools(),
-            PandasTools(),
+            GlossaryTools()
             
         ],
         output_schema=QueryPlan,
