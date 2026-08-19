@@ -101,7 +101,7 @@ def build_agent(schema_text: str):
             SQLTools(
                 db_engine=ENGINE,
                 enable_list_tables=False,
-                enable_describe_table=False,
+                enable_describe_table=True,
                 enable_run_sql_query=True,
                 ),
             GlossaryTools()

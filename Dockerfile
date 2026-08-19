@@ -13,6 +13,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     zstd \
     iproute2 \
     iputils-ping \
+    dos2unix \
     && rm -rf /var/lib/apt/lists/*
 
 
@@ -34,8 +35,7 @@ COPY app.py .
 COPY table_selector.py .
 COPY .streamlit /root/.streamlit
 COPY entrypoint.sh .
-
-RUN chmod +x entrypoint.sh
+RUN dos2unix entrypoint.sh && chmod +x entrypoint.sh
 
 ENV OLLAMA_MODEL=granite4.1:30b
 ENV OLLAMA_SELECTOR_MODEL=granite4.1:3b

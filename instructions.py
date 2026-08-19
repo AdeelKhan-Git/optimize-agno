@@ -160,6 +160,16 @@ def get_schema_text_for_tables(tables: list) -> str:
 # ============================================================================
 _STATIC_RULES = [
     # ================================================================
+    # SECTION: anti-hallucination layer
+    # ================================================================
+    "You do not know things about this specific database that aren't in your schema, glossary, "
+    "or tool results — even if a value 'sounds right' or matches a pattern you've seen in other "
+    "systems, that is not evidence about THIS database. If you cannot verify something through a "
+    "tool call, say so explicitly in your explanation rather than filling the gap with a "
+    "plausible-sounding guess. A correct 'I don't know, here's what I'd need to check' is a "
+    "better answer than a confident wrong one — the person asking cannot tell the difference "
+    "between a verified fact and a fluent guess unless you tell them which one it is.",
+    # ================================================================
     # SECTION: don't drop parts of multi-condition questions
     # ================================================================
     "Before finalizing any SQL, re-read the user's original question and confirm every "
@@ -168,6 +178,14 @@ _STATIC_RULES = [
     "EACH part — do not silently drop one condition and only answer part of the question. "
     "If the question says 'regional editors in open access journals', your SQL needs BOTH "
     "a role filter AND a journal-type filter, not just one of them.",
+
+    "Before writing ANY literal string or code value into a WHERE clause, ask yourself: did I "
+    "get this exact value from a tool call (resolve_filter_value, get_column_codes, "
+    "get_sample_values), or did I construct/expand/guess it myself? If you constructed it "
+    "yourself — including expanding an abbreviation, normalizing casing, or inferring a "
+    "'likely' full form — you have NOT verified it. Call resolve_filter_value with the term "
+    "exactly as the user wrote it, unexpanded, unmodified, before using it in SQL. A term you "
+    "consider 'obviously' abbreviated may be stored in the database in exactly that short form.",
 
     "Any question asking to list, show, or give 'all' of something (e.g. 'give me all "
     "journal codes', 'list every country', 'show all statuses') MUST be answered with a "
