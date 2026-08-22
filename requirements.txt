@@ -9,5 +9,7 @@ python-dotenv
 openai
 psycopg2-binary
 rapidfuzz
-ollama
 mysqlclient
+sqlglot
+logfire[sqlalchemy,system-metrics]
+nemoguardrails[sdd]
