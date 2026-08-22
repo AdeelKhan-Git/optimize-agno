@@ -20,7 +20,25 @@ GLOSSARY_PATH = os.path.join(os.path.dirname(__file__), "column_glossary.json")
 # a single question (once to resolve a filter, once to validate it, maybe
 # once more on a retry) — this collapses that into one DB round trip.
 _DISTINCT_CACHE_TTL_SECONDS = 300
+_DISTINCT_VALUE_LIMIT = int(os.environ.get("GLOSSARY_DISTINCT_LIMIT", "200"))
 _distinct_cache: dict = {}
+
+
+def _safe_schema_identifiers(table_name: str, column_name: str) -> tuple[str, str]:
+    """Allow glossary reads only for identifiers discovered from the database."""
+    from instructions import SCHEMA_DETAILS
+
+    info = SCHEMA_DETAILS.get(table_name)
+    if not info:
+        raise ValueError("Table is not allowed by discovered schema")
+    column_text = info["line"].split(": ", 1)[1].split(" | ", 1)[0]
+    columns = {part.split(" (")[0] for part in column_text.split(", ")}
+    if column_name not in columns:
+        raise ValueError("Column is not allowed by discovered schema")
+
+    quote = ENGINE.dialect.identifier_preparer.quote
+    safe_table = ".".join(quote(part) for part in table_name.split("."))
+    return safe_table, quote(column_name)
 
 
 def get_distinct_values(table_name: str, column_name: str) -> list:
@@ -33,12 +51,13 @@ def get_distinct_values(table_name: str, column_name: str) -> list:
     if cached and (now - cached[0]) < _DISTINCT_CACHE_TTL_SECONDS:
         return cached[1]
 
+    safe_table, safe_column = _safe_schema_identifiers(table_name, column_name)
     query = (
-        f"SELECT DISTINCT {column_name} FROM {table_name} "
-        f"WHERE {column_name} IS NOT NULL"
+        f"SELECT DISTINCT {safe_column} FROM {safe_table} "
+        f"WHERE {safe_column} IS NOT NULL LIMIT {_DISTINCT_VALUE_LIMIT}"
     )
     df = pd.read_sql_query(query, ENGINE)
-    values = df[column_name].astype(str).tolist()
+    values = df.iloc[:, 0].astype(str).tolist()
     _distinct_cache[cache_key] = (now, values)
     return values
 

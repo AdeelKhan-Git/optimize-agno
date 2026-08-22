@@ -1,4 +1,5 @@
 import logging
+import os
 from logging_config import setup_logging
 setup_logging()
 
@@ -8,9 +9,20 @@ import plotly.express as px
 from datetime import datetime
 
 from agno_agent import plan, QueryPlan
-from db import run_sql, DB_URL
+from db import run_sql, DB_URL, ENGINE
+from guardrails_runtime import NemoSemanticChecker, RiskRoutedGuardrails, safe_error_message
+from instructions import SCHEMA_DETAILS
+from observability import (
+    build_payload_attributes,
+    configure_observability,
+    info as telemetry_info,
+    should_capture_payloads,
+)
+from pipeline import execute_request
 
 logger = logging.getLogger(__name__)
+configure_observability(ENGINE)
+GUARDRAILS = RiskRoutedGuardrails(NemoSemanticChecker())
 
 st.set_page_config(page_title="AI Analytics Platform", page_icon="📊", layout="wide")
 
@@ -422,9 +434,10 @@ prompt = st.chat_input("Ask anything about your data...")
 # RUN QUERY
 # ============================================================================
 if prompt:
-    logger.info("User submitted prompt: %r", prompt)
+    logger.info("User submitted prompt (chars=%d)", len(prompt))
     df = pd.DataFrame()
     qp = None
+    result = None
 
     loader_placeholder = st.empty()
     loader_placeholder.markdown("""
@@ -447,34 +460,63 @@ if prompt:
     try:
         with st.status("🤖 AI is thinking...", expanded=True) as s:
             st.write("Planning...")
-            qp = plan(prompt)
+            result = execute_request(
+                prompt,
+                planner=plan,
+                executor=run_sql,
+                rails=GUARDRAILS,
+                allowed_tables=SCHEMA_DETAILS,
+            )
+            qp = (
+                QueryPlan(
+                    sql_used=None,
+                    is_refusal=True,
+                    explanation=result.user_message,
+                )
+                if result.blocked
+                else result.plan
+            )
             if qp.is_refusal:
                 logger.info("Request refused: %s", qp.explanation)
                 s.update(label="Cannot fulfill this request", state="error")
                 df = pd.DataFrame()  # no query was run — nothing to cache/display
             else:
-                st.write("Executing SQL...")
+                st.write("SQL validated and executed.")
                 if qp.is_refusal or not qp.sql_used:
                     logger.info("No SQL produced — showing explanation only: %s", qp.explanation)
                     st.warning(qp.explanation)
                 else:
                     try:
-                        df = run_sql(qp.sql_used)
+                        df = result.data
                     except Exception:
-                        logger.exception("run_sql failed for query produced by plan(): %s", qp.sql_used)
+                        logger.exception("run_sql failed for query produced by plan()")
                         raise
                     logger.info("Query returned %d row(s), %d column(s)", len(df), len(df.columns))
                 s.update(label="Done", state="complete")
     except Exception as e:
-        logger.exception("plan()/run_sql() failed for prompt: %r", prompt)
+        logger.exception("plan()/run_sql() failed")
         qp = QueryPlan(
             sql_used=None,
             is_refusal=True,
-            explanation=f"An unexpected error occurred while processing this request: {e}",
+            explanation=safe_error_message(e),
         )
         df = pd.DataFrame()
     finally:
         loader_placeholder.empty()
+
+    telemetry_info(
+        "analytics request completed",
+        **build_payload_attributes(
+            prompt=prompt,
+            sql=qp.sql_used,
+            result_rows=df.head(20).to_dict(orient="records") if not df.empty else [],
+            capture_payloads=should_capture_payloads(
+                os.environ.get("APP_ENV", "development"),
+                os.environ.get("LOGFIRE_CAPTURE_PAYLOADS", "false"),
+            ),
+        ),
+        stage_timings_ms=result.stage_timings_ms if result else {},
+    )
 
     st.session_state.plan = qp
     st.session_state.df = df

@@ -1,12 +1,14 @@
 import logging
+import os
+from functools import lru_cache
 from typing import List
 from pydantic import BaseModel, Field
 from agno.agent import Agent
 from agno.models.openai import OpenAIChat
-from agno.models.ollama import Ollama
 from db import ENGINE, OPENAI_API_KEY,GEMINI_API_KEY
 from agno.models.google import Gemini
 from instructions import COMPACT_CATALOG, SCHEMA_DETAILS, expand_with_fk_neighbors
+from selection import select_tables_deterministically
  
 logger = logging.getLogger(__name__)
  
@@ -22,9 +24,13 @@ class TableSelection(BaseModel):
     )
  
  
+@lru_cache(maxsize=1)
 def build_selector_agent():
     return Agent(
-        model=Ollama(id="granite4.1:3b", options={"temperature": 0.1,"num_ctx": 16384}),
+        model=OpenAIChat(
+            id=os.environ.get("OPENAI_SELECTOR_MODEL", "gpt-5.4-nano"),
+            api_key=OPENAI_API_KEY,
+        ),
         # model=Gemini(id="gemini-3.5-flash-lite", api_key=GEMINI_API_KEY),
         # model=OpenAIChat(id="gpt-4o", api_key=OPENAI_API_KEY),
         output_schema=TableSelection,
@@ -51,6 +57,15 @@ def select_tables(user_prompt: str) -> list:
     tables. Falls back to the full table list if selection fails outright or
     returns nothing usable — the funnel should only ever make things faster,
     never less capable than showing everything."""
+    deterministic = select_tables_deterministically(user_prompt, SCHEMA_DETAILS)
+    if deterministic.confident:
+        logger.info(
+            "Deterministic selector chose %s (confidence=%.2f)",
+            deterministic.tables,
+            deterministic.confidence,
+        )
+        return list(deterministic.tables)
+
     try:
         agent = build_selector_agent()
         response = agent.run(user_prompt)
@@ -72,4 +87,3 @@ def select_tables(user_prompt: str) -> list:
     expanded = expand_with_fk_neighbors(valid)
     logger.info("Table selector picked %s -> expanded with FK neighbors to %s", valid, expanded)
     return expanded
- 

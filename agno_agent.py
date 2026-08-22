@@ -1,18 +1,15 @@
 import json
 import logging
+import os
 import re
 from typing import List, Literal, Optional
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, PrivateAttr, field_validator
 from agno.models.openai import OpenAIChat
 from agno.agent import Agent
-from agno.models.google import Gemini
-from agno.models.ollama import Ollama
-from agno.tools.sql import SQLTools
-from agno.tools.pandas import PandasTools
-from glossary_tools import GlossaryTools, get_distinct_values
-from db import ENGINE, GEMINI_API_KEY, OPENAI_API_KEY
-import pandas as pd
-from instructions import build_instructions, get_schema_text_for_tables
+from glossary_tools import GlossaryTools
+from db import ENGINE, OPENAI_API_KEY
+from instructions import SCHEMA_DETAILS, build_instructions, get_schema_text_for_tables
+from literal_lookup import find_literal_candidates
 from table_selector import select_tables
 
 logger = logging.getLogger(__name__)
@@ -36,6 +33,7 @@ CHART_TYPE_ALIASES = {
 VALID_CHART_TYPES = ("bar", "pie", "line", "table", "scatter", "histogram")
 
 class QueryPlan(BaseModel):
+    _allowed_tables: list[str] = PrivateAttr(default_factory=list)
     sql_used: Optional[str] = Field(
         default=None,
         description= "The final SQL SELECT statement that answers the user's question. "
@@ -94,19 +92,13 @@ class QueryPlan(BaseModel):
 def build_agent(schema_text: str):
 
     return Agent(
-        model=Ollama(id="granite4.1:30b", options={"temperature": 0.1,"num_ctx": 16384}),
+        model=OpenAIChat(
+            id=os.environ.get("OPENAI_PLANNER_MODEL", "gpt-5.4-mini"),
+            api_key=OPENAI_API_KEY,
+        ),
         # model=OpenAIChat(id="gpt-4o", api_key=OPENAI_API_KEY),
         # model=Gemini(id="gemini-3.5-flash-lite",api_key=GEMINI_API_KEY),
-        tools=[
-            SQLTools(
-                db_engine=ENGINE,
-                enable_list_tables=False,
-                enable_describe_table=True,
-                enable_run_sql_query=True,
-                ),
-            GlossaryTools()
-            
-        ],
+        tools=[GlossaryTools()],
         output_schema=QueryPlan,
         use_json_mode=True,
         description=( 
@@ -143,156 +135,53 @@ def _extract_main_table(sql: str):
 
 def _validate_literals(sql: str):
     table = _extract_main_table(sql)
-
-    if not table:
+    if not table or ENGINE is None:
         return []
-
+    info = SCHEMA_DETAILS.get(table)
+    if not info:
+        return []
+    column_text = info["line"].split(": ", 1)[1].split(" | ", 1)[0]
+    allowed_columns = {part.split(" (")[0] for part in column_text.split(", ")}
     problems = []
-
     for column, values in _extract_literal_filters(sql):
-        try:
-            # Get all real stored values for this column
-            actual_values_raw = get_distinct_values(table, column)
-
-            # Normalize values safely
-            actual_values_lower = {
-                str(v).strip().lower()
-                for v in actual_values_raw
-                if v is not None
-            }
-
-        except Exception as e:
-            logger.debug(
-                "_validate_literals could not sample %s.%s: %s",
-                table,
-                column,
-                e,
-            )
+        if column not in allowed_columns:
             continue
-
         for v in values:
-
-            v_lower = str(v).strip().lower()
-
-            # =====================================================
-            # 1. EXACT MATCH
-            # =====================================================
-            #
-            # If the SQL value exists exactly in the database,
-            # ACCEPT IT.
-            #
-            # Example:
-            #
-            # SQL value: EIC
-            #
-            # DB values:
-            #   EIC
-            #   Co-EIC
-            #
-            # EIC is an exact match, therefore Co-EIC must NOT
-            # cause a retry.
-            # =====================================================
-
-            if v_lower in actual_values_lower:
-
-                logger.debug(
-                    "Exact database value confirmed: %s.%s = %r",
-                    table,
-                    column,
-                    v,
+            try:
+                resolved = find_literal_candidates(
+                    ENGINE,
+                    table_name=table,
+                    column_name=column,
+                    user_value=v,
+                    allowed_columns={table: allowed_columns},
+                    dialect=ENGINE.dialect.name,
+                    limit=10,
                 )
-
-                # IMPORTANT:
-                # Do NOT check similar values after an exact match.
+            except Exception as exc:
+                logger.debug("Literal validation skipped for %s.%s: %s", table, column, exc)
                 continue
-
-            # =====================================================
-            # 2. NO EXACT MATCH
-            # =====================================================
-            #
-            # Only now should we look for similar values.
-            # =====================================================
-
-            similar_others = [
-                other
-                for other in actual_values_raw
-                if other is not None
-                and str(other).strip().lower() != v_lower
-                and (
-                    v_lower in str(other).strip().lower()
-                    or str(other).strip().lower() in v_lower
-                )
-            ]
-
-            # =====================================================
-            # 3. HALLUCINATED VALUE
-            # =====================================================
-
-            if not similar_others:
-
-                sample = actual_values_raw[:10]
-
-                logger.warning(
-                    "HALLUCINATED value detected: %s.%s = %r "
-                    "does not exist. Real values include: %s",
-                    table,
-                    column,
-                    v,
-                    sample,
-                )
-
-                problems.append(
-                    f"HALLUCINATED: column '{column}' does not actually "
-                    f"contain the value '{v}'. "
-                    f"Real stored values include: {sample}"
-                )
-
+            if resolved.match_type == "exact":
                 continue
-
-            # =====================================================
-            # 4. NO EXACT MATCH + SIMILAR VALUES
-            # =====================================================
-            #
-            # Example:
-            #
-            # User/SQL value:
-            #   Chief Editor
-            #
-            # DB:
-            #   Editor-in-Chief
-            #   Co-Chief Editor
-            #
-            # No exact match exists, so this deserves attention.
-            # =====================================================
-
-            logger.warning(
-                "AMBIGUOUS value detected: %s.%s = %r "
-                "has similar-but-different values: %s",
-                table,
-                column,
-                v,
-                similar_others,
-            )
-
             problems.append(
-                f"AMBIGUOUS: column '{column}' was filtered to '{v}', "
-                f"but these DIFFERENT stored values are similar: "
-                f"{similar_others}. "
-                f"Resolve this using the exact stored value or "
-                f"resolve_filter_value()."
+                f"Column '{column}' does not contain exact value '{v}'. "
+                f"Bounded similar values: {list(resolved.values)}"
             )
-
     return problems
 
 
 
-def plan(user_prompt: str, _max_retries: int = 2, _schema_text: str = None):
-    logger.info("plan() called (retries left=%d) — prompt: %r", _max_retries, user_prompt)
+def plan(
+    user_prompt: str,
+    _max_retries: int = 1,
+    _schema_text: str | None = None,
+    _selected_tables: list[str] | None = None,
+):
+    logger.info("plan() called (retries left=%d, prompt_chars=%d)", _max_retries, len(user_prompt))
 
     if _schema_text is None:
-        selected_tables = select_tables(user_prompt)
-        _schema_text = get_schema_text_for_tables(selected_tables)
-        logger.info("plan() selected %d table(s) for this question", len(selected_tables))
+        _selected_tables = select_tables(user_prompt)
+        _schema_text = get_schema_text_for_tables(_selected_tables)
+        logger.info("plan() selected %d table(s) for this question", len(_selected_tables))
 
     agent = build_agent(_schema_text)
     response = agent.run(user_prompt)
@@ -312,17 +201,17 @@ def plan(user_prompt: str, _max_retries: int = 2, _schema_text: str = None):
             data = json.loads(cleaned)
             result = QueryPlan(**data)
         except Exception:
-            logger.error("Failed to parse model output as QueryPlan. Raw response: %r", content)
-            raise RuntimeError(
-                f"Agent did not return valid structured output. Raw response: {content!r}"
-            )
+            logger.error("Failed to parse model output as QueryPlan")
+            raise RuntimeError("Agent did not return valid structured output")
     else:
         logger.error("Unexpected response content type: %s", type(content))
         raise RuntimeError(f"Unexpected response content type: {type(content)}")
 
+    result._allowed_tables = list(_selected_tables or [])
+
     logger.info(
-        "plan() result — is_refusal=%s, sql_used=%r, chart_type=%s",
-        result.is_refusal, result.sql_used, result.chart_type,
+        "plan() result — is_refusal=%s, has_sql=%s, chart_type=%s",
+        result.is_refusal, bool(result.sql_used), result.chart_type,
     )
 
     if result.sql_used and not result.is_refusal and _max_retries > 0:
@@ -349,14 +238,11 @@ def plan(user_prompt: str, _max_retries: int = 2, _schema_text: str = None):
             # error text, not natural language — a much worse input for the
             # selector, and could pick a different/inconsistent table set than
             # the attempt it's supposed to be fixing). ---
-            retried = plan(correction_prompt, _max_retries=_max_retries - 1, _schema_text=_schema_text)
+            retried = plan(correction_prompt, _max_retries=_max_retries - 1, _schema_text=_schema_text, _selected_tables=_selected_tables)
 
             if retried.sql_used:
                 logger.info("Retry produced usable SQL — using retried result")
                 return retried
-            if result.sql_used:
-                logger.info("Retry produced nothing usable — falling back to original (imperfect) result")
-                return result
             logger.warning("Neither original nor retry produced usable SQL — marking as refusal")
             result.is_refusal = True
             if not result.explanation:
@@ -377,7 +263,7 @@ def plan(user_prompt: str, _max_retries: int = 2, _schema_text: str = None):
             f"lookup tool in your explanation instead of running real SQL."
         )
         # --- CHANGED: same reasoning as above — reuse the original schema_text. ---
-        retried = plan(correction_prompt, _max_retries=_max_retries - 1, _schema_text=_schema_text)
+        retried = plan(correction_prompt, _max_retries=_max_retries - 1, _schema_text=_schema_text, _selected_tables=_selected_tables)
         if retried.sql_used or retried.is_refusal:
             return retried
         return result

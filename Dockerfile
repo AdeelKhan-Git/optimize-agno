@@ -3,7 +3,6 @@ FROM python:3.11-slim-bookworm
 ENV DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    curl \
     ca-certificates \
     build-essential \
     default-libmysqlclient-dev \
@@ -15,9 +14,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     iputils-ping \
     dos2unix \
     && rm -rf /var/lib/apt/lists/*
-
-
-RUN curl -fsSL https://ollama.com/install.sh | sh
 
 
 WORKDIR /app
@@ -33,16 +29,21 @@ COPY logging_config.py .
 COPY db.py .
 COPY app.py .
 COPY table_selector.py .
+COPY selection.py .
+COPY literal_lookup.py .
+COPY sql_policy.py .
+COPY observability.py .
+COPY guardrails_runtime.py .
+COPY pipeline.py .
+COPY guardrails ./guardrails
 COPY .streamlit /root/.streamlit
 COPY entrypoint.sh .
 RUN dos2unix entrypoint.sh && chmod +x entrypoint.sh
 
-ENV OLLAMA_MODEL=granite4.1:30b
-ENV OLLAMA_SELECTOR_MODEL=granite4.1:3b
-ENV OLLAMA_MODELS=/root/.ollama/models
+ENV OPENAI_PLANNER_MODEL=gpt-5.4-mini
+ENV OPENAI_SELECTOR_MODEL=gpt-5.4-nano
+ENV OPENAI_GUARDRAIL_MODEL=gpt-5.4-nano
 
-
-
-EXPOSE 8501 11434
+EXPOSE 8501
 
 ENTRYPOINT ["./entrypoint.sh"]
